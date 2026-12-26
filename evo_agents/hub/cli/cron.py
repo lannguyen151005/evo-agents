@@ -89,6 +89,13 @@ def work_text(job: dict) -> str:
     return f"{job['command']}" + (f" (in {job['repo']})" if job.get("repo") else "")
 
 
+def usd_text(amount: float) -> str:
+    tenth_cents = round(amount * 10000)
+    if tenth_cents % 100 == 0:
+        return f"{tenth_cents / 10000:.2f}"
+    return f"{tenth_cents / 10000:.3f}" if tenth_cents % 10 == 0 else f"{tenth_cents / 10000:.4f}"
+
+
 def state_text(job: dict) -> str:
     return "paused" if job["paused"] else when(job.get("next_fire_at"))
 
@@ -113,7 +120,10 @@ def job_lines(job: dict) -> list[str]:
     if last:
         why = f" ({last['reason']})" if last.get("reason") else ""
         lines.append(f"  last fire: {when(last['scheduled_for'])}, {last.get('outcome') or 'pending'}{why}")
-    lines.append(f"  cost of its runs in 24 hours: {job['cost_24h_usd']:.2f} USD")
+    lines.append(
+        f"  cost in the last 24 hours of the runs it queued directly, not of their child runs: "
+        f"{usd_text(job['cost_24h_usd'])} USD"
+    )
     return lines
 
 
@@ -123,10 +133,10 @@ ONE_JOB = returns_object(*JOB_KEYS, schema="CronJobOut")
 
 class CronList(HubCommand):
     name = "list"
-    help = "the cron jobs of a project, their next fire and cost in 24 hours"
+    help = "the cron jobs of a project, their next fire and the cost of their direct runs in 24 hours"
     arguments = (PROJECT,)
     output = returns_array(*JOB_KEYS, schema="CronJobOut")
-    columns = ("JOB", "CRON", "KIND", "OWNER", "NEXT FIRE (UTC)", "LAST", "USD 24H")
+    columns = ("JOB", "CRON", "KIND", "OWNER", "NEXT FIRE (UTC)", "LAST", "USD 24H DIRECT RUNS")
 
     def run(self, ctx: HubContext) -> Result:
         found = CronJobs.of(ctx).list()
@@ -143,7 +153,7 @@ class CronList(HubCommand):
             job["owner"],
             state_text(job),
             (job.get("last_fire") or {}).get("outcome") or "-",
-            f"{job['cost_24h_usd']:.2f}",
+            usd_text(job["cost_24h_usd"]),
         )
 
 

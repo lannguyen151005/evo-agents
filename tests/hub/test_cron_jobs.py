@@ -1027,3 +1027,91 @@ def test_cost_24h_sums_runs_by_job_and_leaves_out_runs_older_than_a_day(client, 
     listed = {row["name"]: row["cost_24h_usd"] for row in client.get(path(hub), headers=hub["owner"]).json()}
     assert listed == {"nightly": pytest.approx(1.35), "weekly": pytest.approx(0.4)}
     assert shown(client, hub, "nightly")["cost_24h_usd"] == listed["nightly"]
+
+
+JOB = {
+    "name": "standup",
+    "project": "northwind",
+    "cron": "0 9 * * *",
+    "timezone": "UTC",
+    "kind": "agent",
+    "agent": "lumen-pm",
+    "chat_id": None,
+    "prompt": "Standup",
+    "plan": None,
+    "command": None,
+    "repo": None,
+    "timeout_minutes": None,
+    "owner": "ana",
+    "revision": 1,
+    "paused": False,
+    "paused_at": None,
+    "paused_by": None,
+    "paused_reason": None,
+    "next_fire_at": "2026-12-27T09:00:00Z",
+    "last_fire": None,
+    "cost_24h_usd": 0,
+}
+
+
+@pytest.mark.parametrize(
+    ("amount", "text"),
+    [
+        (0, "0.00"),
+        (0.0001, "0.0001"),
+        (0.004, "0.004"),
+        (0.0049, "0.0049"),
+        (0.005, "0.005"),
+        (1.2, "1.20"),
+        (39.2864, "39.2864"),
+        (0.1 + 0.2, "0.30"),
+    ],
+)
+def test_usd_text_keeps_two_to_four_decimals(amount, text):
+    from evo_agents.hub.cli.cron import usd_text
+
+    assert usd_text(amount) == text
+
+
+def kind_job(kind, **extra):
+    base = {"agent": None, "prompt": None} if kind != "agent" else {}
+    return {**JOB, **base, "kind": kind, **extra}
+
+
+@pytest.mark.parametrize(
+    "job",
+    [
+        kind_job("agent", cost_24h_usd=0.0049),
+        kind_job("command", command="make check", repo="northwind", timeout_minutes=10, cost_24h_usd=0.0049),
+        kind_job("plan", plan="release", cost_24h_usd=0.0049),
+        kind_job("agent", paused=True, paused_at="2026-12-26T09:00:00Z", cost_24h_usd=0.0049),
+    ],
+)
+def test_list_and_show_print_the_exact_cost_and_its_scope(job, monkeypatch, capsys):
+    from evo_agents.cli import main
+
+    hub = FakeHub(job)
+    hub.call = lambda method, path, body=None: [job] if path.endswith("/cron-jobs") else job
+    monkeypatch.setattr(cli_base, "signed_in", lambda: (hub, None))
+    assert main(["hub", "cron", "list", "--project", "northwind"]) == 0
+    out = capsys.readouterr().out
+    assert "USD 24H DIRECT RUNS" in out and "0.0049" in out
+    assert main(["hub", "cron", "show", "standup", "--project", "northwind"]) == 0
+    out = capsys.readouterr().out
+    assert "0.0049 USD" in out and "queued directly" in out and "not of their child runs" in out
+    assert "free" not in out
+
+
+def test_json_output_keeps_the_raw_cost(monkeypatch, capsys):
+    import json
+
+    from evo_agents.cli import main
+
+    job = kind_job("agent", cost_24h_usd=0.0049)
+    hub = FakeHub(job)
+    hub.call = lambda method, path, body=None: [job] if path.endswith("/cron-jobs") else job
+    monkeypatch.setattr(cli_base, "signed_in", lambda: (hub, None))
+    assert main(["hub", "cron", "list", "--project", "northwind", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)[0]["cost_24h_usd"] == 0.0049
+    assert main(["hub", "cron", "show", "standup", "--project", "northwind", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["cost_24h_usd"] == 0.0049
