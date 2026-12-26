@@ -20,6 +20,7 @@ from evo_agents.hub import chat_runs
 from evo_agents.hub.jobs import HUB_TURN
 from evo_agents.hub.server import public_endpoint
 from evo_agents.hub.server.accounts.service import pool_runs as pool_accounts
+from evo_agents.hub.server.agents.service import asks
 from evo_agents.hub.server.agents.service import tasking as agent_tasking
 from evo_agents.hub.server.hub_runtime import core as hub_runtime
 from evo_agents.hub.server.hub_runtime import tools as hub_tools
@@ -247,6 +248,39 @@ def test_the_tool_loop_stops_after_its_rounds(client, hub, hub_db, gateway, help
     done = turn(client, gateway, run_id)
     assert (done["state"], done["rounds"]) == ("done", 2)
     assert len(gateway.asked) == 2
+
+
+def test_a_recorded_agent_answer_takes_the_tools_away_so_the_next_round_is_the_final_answer(
+    client, hub, hub_db, gateway, helper, monkeypatch
+):
+    async def record(conn, sealer, run, body):
+        return asks.AgentAnswered(run_id=run.run_id, outcome=body.outcome, left=None)
+
+    monkeypatch.setattr(asks, "record_answer", record)
+    chat = created(client, hub["owner"], agents=["helper"])
+    sent(client, hub["owner"], chat["id"], "@helper did you meet it?")
+    (run_id,) = chat_runs_of(hub_db)
+    gateway.script = [
+        {"content": None, "tool_calls": [tool_call("agent_answer", {"outcome": "met"})]},
+        {"content": ANSWER},
+    ]
+    done = turn(client, gateway, run_id)
+    assert (done["state"], done["rounds"]) == ("done", 2)
+    assert gateway.asked[0]["tools"]
+    assert "tools" not in gateway.asked[1]
+
+
+def test_an_agent_answer_that_fails_keeps_the_tools_and_says_why(client, hub, hub_db, gateway, helper):
+    chat = created(client, hub["owner"], agents=["helper"])
+    sent(client, hub["owner"], chat["id"], "@helper did you meet it?")
+    (run_id,) = chat_runs_of(hub_db)
+    gateway.script = [
+        {"content": None, "tool_calls": [tool_call("agent_answer", {"outcome": "met"})]},
+        {"content": ANSWER},
+    ]
+    assert turn(client, gateway, run_id)["state"] == "done"
+    assert gateway.asked[1]["tools"]
+    assert "refused: " in json.dumps(gateway.asked[1]["messages"])
 
 
 def test_a_long_final_answer_of_a_hub_agent_goes_back_to_the_model_once(client, hub, hub_db, gateway, helper):
