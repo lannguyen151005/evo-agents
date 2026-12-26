@@ -5797,7 +5797,8 @@ export interface paths {
          * List Deliveries
          * @description A webhook's latest deliveries, newest first: their state, tries, last HTTP status and kind of error.
          *
-         *     `state` keeps only the deliveries in that state, e.g. `failed`.
+         *     `state` keeps only the deliveries in that state, e.g. `failed`. `before_id` keeps only the deliveries with a
+         *     smaller id: pass the id of the last one of a page to get the next 100.
          */
         get: operations["list_deliveries_v1_projects__project__webhooks__webhook_id__deliveries_get"];
         put?: never;
@@ -80676,6 +80677,7 @@ export interface operations {
         parameters: {
             query?: {
                 state?: ("pending" | "delivered" | "failed") | null;
+                before_id?: number | null;
             };
             header?: never;
             path: {

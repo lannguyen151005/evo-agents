@@ -5605,7 +5605,11 @@ project changed state), `task.result` (a task run ended), `chat.message` (a mess
 
 - `GET /v1/projects/{p}/webhooks`, `POST` to create one, `PATCH .../webhooks/{id}` (url, events, active), `DELETE`;
 - `POST .../webhooks/{id}/rotate-secret`, and `GET .../webhooks/{id}/deliveries` for the last tries (`?state=failed`, `pending` or `delivered` keeps only
-  the deliveries in that state; another value is a 422);
+  the deliveries in that state; another value is a 422). The answer holds at most 100 deliveries, newest id first;
+  `before_id=N` keeps only those with an id below N, so the id of the last delivery of a page asks for the next one
+  (an empty list ends the paging; an id below 1 or above 2^63-1 is a 422). Pages are not a snapshot: a delivery that
+  changes state between two requests can be missing from the pages of a `state` filter or show a state it no longer
+  has, while a delivery created in between has a higher id and never moves the next page;
 - `POST .../webhooks/{id}/deliveries/{delivery_id}/redeliver` sends one failed delivery again (below).
 
 The create and rotate answers alone carry the signing secret (`evx_...`, with `Cache-Control: no-store`); the hub

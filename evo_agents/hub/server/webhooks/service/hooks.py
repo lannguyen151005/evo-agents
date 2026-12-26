@@ -146,12 +146,12 @@ async def delete_webhook(engine, user: Principal, project: str, webhook_id: int)
 
 
 async def list_deliveries(
-    engine, user: Principal, project: str, webhook_id: int, state: str | None = None
+    engine, user: Principal, project: str, webhook_id: int, state: str | None = None, before_id: int | None = None
 ) -> list[WebhookDelivery]:
     async with engine.connect() as conn:
         access = await _admin_access(conn, user, project)
         await _one(conn, access, webhook_id)
-        rows = await repository.deliveries(conn, webhook_id, state)
+        rows = await repository.deliveries(conn, webhook_id, state, before_id)
     return [WebhookDelivery(**row._mapping) for row in rows]
 
 

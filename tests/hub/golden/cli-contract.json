@@ -65871,7 +65871,7 @@
             "webhooks"
           ],
           "summary": "List Deliveries",
-          "description": "A webhook's latest deliveries, newest first: their state, tries, last HTTP status and kind of error.\n\n`state` keeps only the deliveries in that state, e.g. `failed`.",
+          "description": "A webhook's latest deliveries, newest first: their state, tries, last HTTP status and kind of error.\n\n`state` keeps only the deliveries in that state, e.g. `failed`. `before_id` keeps only the deliveries with a\nsmaller id: pass the id of the last one of a page to get the next 100.",
           "operationId": "list_deliveries_v1_projects__project__webhooks__webhook_id__deliveries_get",
           "parameters": [
             {
@@ -65912,6 +65912,24 @@
                   }
                 ],
                 "title": "State"
+              }
+            },
+            {
+              "name": "before_id",
+              "in": "query",
+              "required": false,
+              "schema": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "maximum": 9223372036854775807,
+                    "minimum": 1
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Before Id"
               }
             }
           ],
