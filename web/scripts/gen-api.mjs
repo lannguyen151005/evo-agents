@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -67,7 +67,27 @@ function openapiDocument() {
   throw new Error(`no Python interpreter found (tried ${candidates.join(", ")}); set PYTHON`);
 }
 
+const args = process.argv.slice(2);
+const unknown = args.filter((arg) => arg !== "--check");
+if (unknown.length > 0) {
+  console.error(`unknown argument ${unknown.join(" ")}; the only option is --check`);
+  process.exit(2);
+}
+
 const ast = await openapiTS(openapiDocument());
-mkdirSync(path.dirname(target), { recursive: true });
-writeFileSync(target, HEADER + astToString(ast), "utf8");
-console.log(`wrote ${path.relative(webDir, target)}`);
+const generated = HEADER + astToString(ast);
+const relTarget = path.relative(webDir, target);
+
+if (args.includes("--check")) {
+  const current = existsSync(target) ? readFileSync(target, "utf8") : null;
+  if (current === generated) {
+    console.log(`${relTarget} is up to date`);
+  } else {
+    console.error(`${relTarget} ${current === null ? "is missing" : "differs from what the hub OpenAPI generates"}; run pnpm gen:api and commit the result`);
+    process.exit(1);
+  }
+} else {
+  mkdirSync(path.dirname(target), { recursive: true });
+  writeFileSync(target, generated, "utf8");
+  console.log(`wrote ${relTarget}`);
+}

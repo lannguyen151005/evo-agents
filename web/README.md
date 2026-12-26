@@ -38,7 +38,7 @@ secret. The session cookie is the API's, httpOnly; server components forward it 
 | `pnpm lint` | ESLint, no warnings allowed, then `scripts/check-structure.mjs` (not run by CI). Together they hold `src/` to files of 400 lines and imports in one direction, with no cycle; `eslint/structure.mjs` has the rules and a baseline that may only shrink |
 | `pnpm typecheck` | route types, then `tsc --noEmit` |
 | `pnpm test` | Vitest unit tests |
-| `pnpm gen:api` | regenerates `src/lib/api/schema.d.ts` from `evo-agents hub openapi` (this checkout's Python; set `PYTHON` to choose the interpreter) |
+| `pnpm gen:api` | regenerates `src/lib/api/schema.d.ts` from `evo-agents hub openapi` (this checkout's Python; set `PYTHON` to choose the interpreter); `pnpm gen:api --check` writes nothing and exits 1 when the file differs from what it would write |
 | `pnpm build`, `pnpm start` | production build, then the standalone server |
 | `node scripts/bundle-budget.mjs` | after `pnpm build`: First Load JS of each route against `bundle-budget.json`; `--chunks <route>` lists a route's chunks, largest first |
 | `pnpm exec playwright test` | end-to-end tests, see below |
