@@ -968,6 +968,8 @@ unknown number change nothing. The first read of a repo starts at that moment: p
 To read older pull requests, move the repo's `finding_fix_reads.read_until` back to the desired time. The job
 reads up to 50 pages of 100 pull requests each. If all 50 pages are full and still within the time window, the
 job cannot confirm it reached the end, even at exactly 5,000 pull requests. It keeps the cursor and logs a warning.
+The job reads up to 8 repos at once (`READ_CONCURRENCY`), each with its own token, and writes one repo's fixes and
+cursor at a time; a repo that fails leaves its cursor and does not stop the others.
 
 Each pass returns `repos` and `recorded` and counts each watched repo once: `cursor_initialised` on the first pass,
 `read_in_full` after a complete read, `page_cap_hit` at a pagination limit, or `api_error` if GitHub refuses or

@@ -106,7 +106,7 @@ from sqlalchemy import insert, select  # noqa: E402
 from sqlalchemy.ext.asyncio import create_async_engine  # noqa: E402
 from sqlalchemy.pool import NullPool  # noqa: E402
 
-from evo_agents.hub.server.forge.models.github import GitHubUnavailable  # noqa: E402
+from evo_agents.hub.server.forge.models.github import GitHubRefused, GitHubUnavailable  # noqa: E402
 from evo_agents.hub.server.merge.models.pulls import Truncated  # noqa: E402
 from evo_agents.hub.server.merge.service import pulls  # noqa: E402
 from evo_agents.hub.tables import core as tables  # noqa: E402
@@ -432,3 +432,91 @@ def test_an_error_in_the_middle_of_a_read_counts_once_records_nothing_and_keeps_
         outcome(read_in_full=1),
     ]
     assert sql(lab.db, select(x.c.number)) == [(999,)]
+
+
+class SlowGitHub:
+    def __init__(self, listed: dict[str, list[dict]], failing: dict[str, Exception], latency: float = 0.05):
+        self.listed, self.failing, self.latency = listed, failing, latency
+        self.in_flight = self.most = 0
+        self.read: list[str] = []
+
+    async def with_token(self, app, owner, repo, use, call):
+        self.in_flight += 1
+        self.most = max(self.most, self.in_flight)
+        try:
+            await asyncio.sleep(self.latency)
+            if repo == "lumen-gone":
+                raise self.failing[repo]
+            return await call("token")
+        finally:
+            self.in_flight -= 1
+
+    async def updated_pulls(self, app, token, owner, repo, since, *, pages):
+        await asyncio.sleep(self.latency * (4 if repo == "lumen-down" else 1))
+        self.read.append(repo)
+        if repo in self.failing:
+            raise self.failing[repo]
+        return self.listed.get(repo, [])
+
+    async def pull_commits(self, app, token, owner, repo, number):
+        await asyncio.sleep(self.latency)
+        return []
+
+
+def test_repos_are_read_at_most_the_bound_at_once_with_the_counts_and_cursors_of_a_read_one_by_one(
+    lab, monkeypatch, caplog
+):
+    left = first_night(lab)["left"]
+    project_id = project_id_of(lab)
+    r, c = tables.project_repos, tables.finding_fix_reads
+    ok = [f"lumen-ok-{n}" for n in range(5)]
+    new = [f"lumen-new-{n}" for n in range(3)]
+    failing = {
+        "lumen-capped": Truncated("GitHub lists more than 5000 pull requests"),
+        "lumen-down": GitHubUnavailable("GitHub did not answer"),
+        "lumen-gone": GitHubRefused("the App is not installed"),
+    }
+    seeded = datetime.now(UTC) - timedelta(hours=1)
+    for name in [*ok, *new, *failing]:
+        origin = f"https://github.com/northwind/{name}.git"
+        sql(lab.db, insert(r).values(project_id=project_id, name=name, origin=origin, default_branch="main"))
+    for name in [*ok, *failing]:
+        sql(lab.db, insert(c).values(project_id=project_id, repo=f"northwind/{name}", read_until=seeded))
+    fix = pull(31, "Shorter docs", body=f"Fixes Curator finding #{left['id']}")
+    fake = SlowGitHub({"lumen-ok-2": [fix, pull(32, "Docs")]}, failing)
+    monkeypatch.setattr(finding_fixes, "READ_CONCURRENCY", 3)
+    monkeypatch.setattr(pulls, "with_token", fake.with_token)
+    monkeypatch.setattr(pulls, "updated_pulls", fake.updated_pulls)
+    monkeypatch.setattr(pulls, "pull_commits", fake.pull_commits)
+
+    async def main():
+        engine = create_async_engine(
+            "postgresql+psycopg://",
+            poolclass=NullPool,
+            async_creator=lambda: psycopg.AsyncConnection.connect(lab.db.dsn),
+        )
+        try:
+            return await finding_fixes.read_fixes(engine, object())
+        finally:
+            await engine.dispose()
+
+    with caplog.at_level("INFO", logger=finding_fixes.log.name):
+        counts = asyncio.run(main())
+    assert counts == {
+        "repos": 11,
+        "recorded": 1,
+        "read_in_full": 5,
+        "cursor_initialised": 3,
+        "page_cap_hit": 1,
+        "api_error": 2,
+    }
+    assert fake.most == 3
+    assert sorted(fake.read) == sorted([*ok, "lumen-capped", "lumen-down"])
+    (summary,) = [record for record in caplog.records if record.getMessage() == "finding fixes read"]
+    assert summary.error_kinds == {"GitHubUnavailable": 1, "GitHubRefused": 1}
+
+    cursors = dict(sql(lab.db, select(c.c.repo, c.c.read_until).where(c.c.project_id == project_id)))
+    assert all(cursors[f"northwind/{name}"] == seeded for name in failing)
+    assert all(cursors[f"northwind/{name}"] > seeded for name in [*ok, *new])
+    x = tables.finding_fixes
+    assert sql(lab.db, select(x.c.finding_id, x.c.repo, x.c.number)) == [(left["id"], "northwind/lumen-ok-2", 31)]
