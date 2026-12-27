@@ -176,5 +176,6 @@ async def status_history(conn: AsyncConnection, problem_ids: list[int]) -> list:
 
 async def evidence_times(conn: AsyncConnection, problem_ids: list[int]) -> list:
     e = tables.problem_evidence
-    query = select(e.c.problem_id, e.c.number, e.c.created_at.label("added_at")).where(e.c.problem_id.in_(problem_ids))
+    added = e.c.created_at.label("added_at")
+    query = select(e.c.problem_id, e.c.number, e.c.signal, added).where(e.c.problem_id.in_(problem_ids))
     return list((await conn.execute(query)).all())

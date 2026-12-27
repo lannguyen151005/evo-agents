@@ -53,6 +53,10 @@ class IntakeProposal(BaseModel):
     problem: str = Field(description="P-<number>: the code a new problem would take, or the problem the lines join")
     proposal_id: int = Field(description="the pending proposal of @builder a writer approves")
     lines: int
+    matched_status: str | None = Field(
+        None, description="the status of the problem the lines join, at the put; null for a new problem"
+    )
+    warning: str | None = Field(None, description="what to check before approving; null when nothing")
 
 
 class IntakeOpportunityProposal(BaseModel):

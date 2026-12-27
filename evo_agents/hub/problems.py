@@ -40,6 +40,7 @@ SIGNALS = (
     "contradiction",
     "decision_without_reason",
 )
+PAIN_SIGNALS = ("complaint", "workaround", "repeated_request", "blocker")
 EVIDENCE_LABELS = ("public", "internal")  # a line labelled personal stays on the member's machine
 MAX_EXCERPT_CHARS = 300
 MAX_URI_CHARS = 2000
@@ -94,7 +95,11 @@ def solved_at(revisions) -> datetime | None:
 
 def seen_again(closed: datetime | None, lines) -> dict | None:
     after = sorted(
-        (line for line in lines if closed is not None and line["added_at"] > closed),
+        (
+            line
+            for line in lines
+            if closed is not None and line["added_at"] > closed and line["signal"] in PAIN_SIGNALS
+        ),
         key=lambda line: line["number"],
     )
     if not after:

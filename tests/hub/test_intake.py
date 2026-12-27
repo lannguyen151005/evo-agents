@@ -9,7 +9,9 @@ pytest.importorskip("sqlalchemy")
 from evo_agents import schema as json_schema
 from evo_agents.harness import load_schema
 from evo_agents.hub import intakes, problems
+from evo_agents.hub.cli.intake import outcome_lines
 from evo_agents.hub.contract import commands
+from evo_agents.hub.server.mcp.text import intake_lines
 from tests.hub import pg
 
 needs_pg = pytest.mark.skipif(not pg.DSN, reason=pg.SKIP_REASON)
@@ -238,6 +240,48 @@ def test_a_candidate_matching_a_problem_counts_the_lines_the_problem_has(client,
     start(client, members["alice"])
     now_confirmed = put(client, members["alice"], "I-2", {**RESULT, "candidates": [same_source]})
     assert now_confirmed.status_code == 200, now_confirmed.text
+
+
+@needs_pg
+def test_a_put_warns_before_lines_join_a_solved_or_a_dropped_problem(client, members, hub_db):
+    texts = {"who": "shop owners", "when": "mornings", "workaround": "ring the depot"}
+    cases = (("P-1", "Deliveries come unannounced", "solved"), ("P-2", "Exports time out", "dropped"))
+    for code, statement, status in (*cases, ("P-3", "Search misses old names", "open")):
+        url = f"/v1/projects/{PROJECT}/problems/{code}"
+        assert client.put(url, json={"statement": statement, **texts}, headers=members["alice"]).status_code == 200
+        if status != "open":
+            body = {"status": status, "reason": "tracking page"}
+            assert client.post(f"{url}/close", json=body, headers=members["alice"]).status_code == 200
+    start(client, members["alice"])
+
+    def lines(ref: str, signal: str) -> dict:
+        line = {**LINE, "signal": signal, "source_uri": f"email://depot/{ref}-{signal}"}
+        return {"matches": ref, "confirmed_by": "bao", "evidence": [line]}
+
+    candidates = [lines("P-1", "complaint"), lines("P-2", "complaint"), lines("P-3", "complaint")]
+    candidates.append(lines("P-1", "commitment"))
+    done = put(client, members["alice"], "I-1", {**RESULT, "candidates": candidates})
+    assert done.status_code == 200, done.text
+    again, dropped, still_open, promise = done.json()["outcome"]["proposals"]
+    assert again["matched_status"] == "solved" and "the fix did not hold" in again["warning"]
+    assert dropped["matched_status"] == "dropped" and "ask alice to decide again" in dropped["warning"]
+    assert (still_open["matched_status"], still_open["warning"]) == ("open", None)
+    assert (promise["matched_status"], promise["warning"]) == ("solved", None)
+    b = tables.builder_proposals
+    summaries = dict(sql(hub_db, select(b.c.id, b.c.summary)))
+    assert summaries[again["proposal_id"]].startswith("Check: P-1 was solved on ")
+    assert summaries[still_open["proposal_id"]].endswith("for P-3: Search misses old names")
+    assert any("Check: P-1 was solved" in line for line in outcome_lines(done.json()["outcome"]))
+    assert any("Check: P-1 was solved" in line for line in intake_lines(done.json()))
+
+
+def test_an_outcome_stored_before_the_warnings_still_reads():
+    pytest.importorskip("fastapi")
+    from evo_agents.hub.server.intake.models import IntakeProposal
+
+    old = {"candidate": 1, "kind": "evidence", "problem": "P-1", "proposal_id": 3, "lines": 1}
+    read = IntakeProposal.model_validate(old)
+    assert (read.warning, read.matched_status) == (None, None)
 
 
 PROMISES = [

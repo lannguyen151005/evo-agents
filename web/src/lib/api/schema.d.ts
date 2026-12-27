@@ -31041,6 +31041,16 @@ export interface components {
             proposal_id: number;
             /** Lines */
             lines: number;
+            /**
+             * Matched Status
+             * @description the status of the problem the lines join, at the put; null for a new problem
+             */
+            matched_status?: string | null;
+            /**
+             * Warning
+             * @description what to check before approving; null when nothing
+             */
+            warning?: string | null;
         };
         /**
          * IntakeSource

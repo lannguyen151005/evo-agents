@@ -4,6 +4,7 @@ evidence, the goals, claims and plans that point to it) and what a write checks 
 from __future__ import annotations
 
 import logging
+from datetime import datetime
 
 from sqlalchemy.ext.asyncio import AsyncConnection
 
@@ -88,7 +89,7 @@ async def evidence_counts(conn: AsyncConnection, problem_id: int) -> tuple[int, 
     return len(rows), problems.sources_of([row._mapping for row in rows])
 
 
-async def seen_again(conn: AsyncConnection, rows) -> dict[int, ProblemSeenAgain]:
+async def solved_times(conn: AsyncConnection, rows) -> dict[int, datetime]:
     solved = {row.id: row.revision for row in rows if row.status == problems.SOLVED}
     if not solved:
         return {}
@@ -96,10 +97,18 @@ async def seen_again(conn: AsyncConnection, rows) -> dict[int, ProblemSeenAgain]
     for entry in await repository.status_history(conn, list(solved)):
         if entry.revision <= solved[entry.problem_id]:
             history[entry.problem_id].append(entry._mapping)
-    lines: dict[int, list] = {key: [] for key in solved}
-    for line in await repository.evidence_times(conn, list(solved)):
+    times = {key: problems.solved_at(history[key]) for key in solved}
+    return {key: closed for key, closed in times.items() if closed is not None}
+
+
+async def seen_again(conn: AsyncConnection, rows) -> dict[int, ProblemSeenAgain]:
+    closed = await solved_times(conn, rows)
+    if not closed:
+        return {}
+    lines: dict[int, list] = {key: [] for key in closed}
+    for line in await repository.evidence_times(conn, list(closed)):
         lines[line.problem_id].append(line._mapping)
-    found = {key: problems.seen_again(problems.solved_at(history[key]), lines[key]) for key in solved}
+    found = {key: problems.seen_again(at, lines[key]) for key, at in closed.items()}
     return {key: ProblemSeenAgain(**again) for key, again in found.items() if again is not None}
 
 

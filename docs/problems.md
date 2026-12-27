@@ -174,7 +174,8 @@ writes no revision. The graph holds each line as a `doc:evidence` item of the pr
 edge to the problem's node, at the project's label. Schema 0137 adds the table `problem_evidence`.
 
 A solved problem says when it is seen again: `seen_again` gives the lines added after its newest close as solved (the
-revision that set `solved` after another status), with their count, the first one's code and time, and the close's
+revision that set `solved` after another status) whose signal reports the pain (`complaint`, `workaround`,
+`repeated_request`, `blocker`; a commitment or a proposed fix does not), with their count, the first one's code and time, and the close's
 time. The hub works it out from the revisions and the lines it stores and changes no status: the writer reads it and
 reopens the problem or not. An open problem has none, and so has a reopened one until it is solved again, when only the
 lines after that close count. A dropped problem has none either: dropping says nobody will work on it, so a later line

@@ -20,7 +20,7 @@ from evo_agents.hub.server import audit
 from evo_agents.hub.server import problem_evidence as evidence
 from evo_agents.hub.server.base.errors import Conflict, NotFound, Unprocessable
 from evo_agents.hub.server.base.scope import Scope
-from evo_agents.hub.server.intake import opportunity_candidates, repository
+from evo_agents.hub.server.intake import opportunity_candidates, problem_checks, repository
 from evo_agents.hub.server.intake.models import (
     MAX_SUMMARY_CHARS,
     RACE,
@@ -246,13 +246,16 @@ async def _confirmed(
     return await repository.confirmed_evidence(conn, held.id)
 
 
-def _summary(intake: str, candidate: Candidate) -> str:
+def _summary(intake: str, candidate: Candidate, warning: str | None) -> str:
     if candidate.new:
         inferred = [f for f in problems.TEXTS if candidate.raw["basis"][f] == "inferred"]
         tail = f" (inferred: {', '.join(inferred)})" if inferred else ""
         text = f"Intake {intake}: a new problem{tail}, from {len(candidate.lines)} lines: {candidate.raw['statement']}"
     else:
         text = f"Intake {intake}: {len(candidate.lines)} lines of evidence for {candidate.raw['matches']}"
+        text += f": {candidate.held.statement}"
+    if warning:
+        text = f"{warning} {text}"
     return " ".join(text.split())[:MAX_SUMMARY_CHARS]
 
 
@@ -263,6 +266,7 @@ async def propose(
     made: list[IntakeProposal] = []
     for candidate in candidates:
         lines = [line.model_dump() for line in candidate.lines]
+        matched_status, warning = None, None
         if candidate.new:
             candidate.code = problems.code(number)
             number += 1
@@ -271,19 +275,27 @@ async def propose(
         else:
             candidate.code = problems.code(candidate.held.number)
             sets, version, kind = {}, candidate.held.revision, "evidence"
+            matched_status = candidate.held.status
+            warning = await problem_checks.warning_of(conn, candidate.held, [line.signal for line in candidate.lines])
         values = {
             "project_id": access.project_id,
             "kind": "problem",
             "target": {"problem": candidate.code},
             "change": {"set": sets, "unset": [], "evidence": lines},
-            "summary": _summary(intake, candidate),
+            "summary": _summary(intake, candidate, warning),
             "base_version": version,
             "proposed_by": user.user_id,
         }
         proposal_id = await repository.propose(conn, values)
         made.append(
             IntakeProposal(
-                candidate=candidate.at, kind=kind, problem=candidate.code, proposal_id=proposal_id, lines=len(lines)
+                candidate=candidate.at,
+                kind=kind,
+                problem=candidate.code,
+                proposal_id=proposal_id,
+                lines=len(lines),
+                matched_status=matched_status,
+                warning=warning,
             )
         )
     return made

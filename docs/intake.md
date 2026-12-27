@@ -63,6 +63,24 @@ and a lines-only proposal for each match. `intake show` and the MCP tool `intake
 Each evidence line and each source has a label. `public` and `internal` may go to the hub. `personal` never does: the
 hub answers 422, and the session keeps such pieces on the member's machine. An excerpt is at most 300 characters.
 
+## Duplicates and recurrences
+
+"The same problem" is the same people, the same pain and the same moment, so that one fix answers both. A *duplicate*
+is a second record of it. A *recurrence* is the pain reported again after the problem was solved. A dropped problem
+raised again is neither: nobody tried to fix it, so its owner decides again.
+
+The session that reads the sources decides which problem a candidate `matches`. At the put, the hub changes no status:
+it writes a `warning` on the proposal, and at the start of its summary, for the writer to judge.
+
+| Candidate | Warning |
+| --- | --- |
+| `matches` a solved problem, with a line that reports the pain | the fix may not have held; reopen it |
+| `matches` a dropped problem | its reason and owner |
+
+The summary of a match also quotes the problem's statement, so the writer can see a wrong match before approving. The
+hub does not look for duplicates among new candidates: matching by shared words was measured and left out
+(`python -m tests.hub.problem_match_eval`).
+
 ## The rule of two independent sources
 
 A source is independent of another when its kind or its address differs. A candidate with a single independent source

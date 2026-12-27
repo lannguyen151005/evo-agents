@@ -208,6 +208,8 @@ def intake_lines(intake: dict) -> list[str]:
     for proposal in outcome["proposals"]:
         what = "a new problem" if proposal["kind"] == "new_problem" else "evidence for"
         lines.append(f"proposal {proposal['proposal_id']}: {what} {proposal['problem']}, {proposal['lines']} lines")
+        if proposal.get("warning"):
+            lines.append(f"  {proposal['warning']}")
     for proposal in outcome.get("opportunity_proposals") or []:
         what = "a new opportunity" if proposal["kind"] == "new_opportunity" else "evidence for"
         lines.append(f"proposal {proposal['proposal_id']}: {what} {proposal['opportunity']}, {proposal['lines']} lines")

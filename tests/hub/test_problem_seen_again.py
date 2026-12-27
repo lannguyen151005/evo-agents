@@ -33,7 +33,8 @@ def _revisions(*statuses: str) -> list[dict]:
 
 
 def _lines(*hours: int) -> list[dict]:
-    return [{"number": number, "added_at": _at(hour)} for number, hour in enumerate(hours, start=1)]
+    lines = enumerate(hours, start=1)
+    return [{"number": number, "added_at": _at(hour), "signal": "complaint"} for number, hour in lines]
 
 
 def test_the_newest_close_is_the_revision_that_set_solved_after_another_status():
@@ -55,6 +56,7 @@ def test_seen_again_counts_the_lines_added_after_the_close_alone():
     text = problems.seen_again_text({"seen_again": again})
     assert text == "seen again: 2 lines of evidence since it was solved, the first E-2"
     assert problems.seen_again_text({"seen_again": None}) == ""
+    assert problems.seen_again(_at(3), [{**line, "signal": "commitment"} for line in _lines(4, 5)]) is None
 
 
 def test_the_mcp_text_of_a_problem_says_it_was_seen_again():

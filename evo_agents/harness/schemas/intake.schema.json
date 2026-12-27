@@ -26,7 +26,7 @@
           "matches": {
             "type": "string",
             "pattern": "^P-[1-9][0-9]{0,8}$",
-            "description": "the code of the problem of the project this one is (P-3): its lines are proposed as evidence of it"
+            "description": "the code of the problem of the project this one is (P-3): its lines are proposed as evidence of it. The same problem is the same people, the same pain and the same moment, so that one fix answers both; look at solved and dropped problems too, and when unsure leave this out and ask in questions"
           },
           "statement": {
             "type": "string",

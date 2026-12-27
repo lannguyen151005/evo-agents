@@ -161962,6 +161962,30 @@
             "lines": {
               "type": "integer",
               "title": "Lines"
+            },
+            "matched_status": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Matched Status",
+              "description": "the status of the problem the lines join, at the put; null for a new problem"
+            },
+            "warning": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Warning",
+              "description": "what to check before approving; null when nothing"
             }
           },
           "type": "object",
