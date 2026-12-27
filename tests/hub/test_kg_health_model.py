@@ -673,6 +673,70 @@ def test_the_optimize_measure_sets_aside_tune_questions_whose_answer_files_left_
     assert {row["n"] for row in found["tuned"].values()} == {1}
 
 
+def test_the_optimize_measure_by_meaning_records_the_embed_and_vector_scans_per_call(demo, monkeypatch):
+    from evo_agents.hub.server.kg.service import optimize
+    from evo_agents.kg import call_timing
+    from evo_agents.kg.eval.core import HOLDOUT, Question, QuestionSet, split_of
+    from evo_agents.kg.rank import semantic
+    from evo_agents.kg.snapshot.core import SnapshotView
+
+    live = sorted(graph_health.source_files(demo.project)["app"]["files"])[0]
+    holdout_id = next(i for i in (f"q{n}" for n in range(60)) if split_of(i) == HOLDOUT)
+    questions = [Question(holdout_id, Path(live).stem, "where", None, "app", (("app", live),))]
+    scored = []
+
+    def score(asked, skipped, available, session, **kw):
+        scored.append(session.semantic)
+        if session.semantic:
+            for _ in range(3):
+                with call_timing.phase("embed"):
+                    pass
+                with call_timing.phase("vectors"):
+                    pass
+        row = {"n": 1, "hit@5": 1.0, "tokens_per_hit": 10.0, "tokens_per_file": 10.0, "p95_ms": 5.0}
+        return {"methods": {"kg_search": row}}
+
+    monkeypatch.setattr(optimize.kg_health_eval, "score", score)
+    monkeypatch.setattr(SnapshotView, "vector_info", lambda self: SimpleNamespace(model="m"))
+    monkeypatch.setattr(semantic, "embedder", lambda name: None)
+    graph = BuiltGraph(7, "sha", 1, demo.report.content_hash, 1, 1, NOW)
+    level = demo.project.policy.levels.index("internal")
+    access = SimpleNamespace(
+        max_level="internal",
+        rules=SimpleNamespace(
+            policy=demo.project.policy,
+            ceiling=lambda max_level, sink, audience=frozenset(): Label(level, 0, "U", audience),
+        ),
+    )
+    found = optimize._measure_graph(
+        "demo", access, "agent", [graph], (QuestionSet(questions, "demo", 1), "d"), 1.0, False, loaded=held(demo, 7)
+    )
+    assert scored == [False, True]
+    assert "spans" not in found["words"]
+    spans = found["meaning"]["spans"]
+    assert spans["questions"] == 1
+    assert set(spans) == {"questions", "embed", "vectors"}
+    for name in ("embed", "vectors"):
+        assert spans[name]["calls"] == 3
+        assert set(spans[name]) == {"calls", "total_ms", "p50_ms", "p95_ms"}
+    assert call_timing.current() is None
+
+
+def test_call_timing_spans_keep_each_call_only_when_asked():
+    from evo_agents.kg import call_timing
+
+    with call_timing.timing() as plain:
+        plain.add("embed", 0.5)
+    assert plain.spans("embed") == {}
+    with call_timing.timing(samples=True) as kept:
+        for seconds in (0.1, 0.2, 0.3, 0.4):
+            kept.add("embed", seconds)
+    assert kept.spans("embed", "vectors") == {
+        "embed": {"calls": 4, "total_ms": 1000.0, "p50_ms": 200.0, "p95_ms": 400.0}
+    }
+    assert kept.ms(total=False)["embed"] == 1000.0
+
+
 def artifact(demo, tmp_path: Path) -> Path:
     staged = tmp_path / "artifact.bin"
     staged.write_bytes(demo.report.content_hash.encode())

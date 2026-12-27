@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -11,12 +12,30 @@ KEY = "timing_ms"
 
 
 class CallTiming:
-    def __init__(self, started: float | None = None):
+    def __init__(self, started: float | None = None, *, samples: bool = False):
         self.started = time.perf_counter() if started is None else started
         self.phases: dict[str, float] = {}
+        self.samples: dict[str, list[float]] | None = {} if samples else None
 
     def add(self, name: str, seconds: float) -> None:
-        self.phases[name] = self.phases.get(name, 0.0) + max(seconds, 0.0)
+        seconds = max(seconds, 0.0)
+        self.phases[name] = self.phases.get(name, 0.0) + seconds
+        if self.samples is not None:
+            self.samples.setdefault(name, []).append(seconds)
+
+    def spans(self, *names: str) -> dict[str, dict[str, float | int]]:
+        found = {}
+        for name in names:
+            seen = sorted((self.samples or {}).get(name, ()))
+            if not seen:
+                continue
+            found[name] = {
+                "calls": len(seen),
+                "total_ms": round(sum(seen) * 1000, 1),
+                "p50_ms": round(seen[(len(seen) - 1) // 2] * 1000, 1),
+                "p95_ms": round(seen[min(len(seen) - 1, math.ceil(0.95 * len(seen)) - 1)] * 1000, 1),
+            }
+        return found
 
     def ms(self, *, total: bool = True) -> dict[str, float]:
         phases = dict(self.phases)
@@ -39,8 +58,8 @@ def current() -> CallTiming | None:
 
 
 @contextmanager
-def timing(started: float | None = None) -> Iterator[CallTiming]:
-    found = CallTiming(started)
+def timing(started: float | None = None, *, samples: bool = False) -> Iterator[CallTiming]:
+    found = CallTiming(started, samples=samples)
     token = _current.set(found)
     try:
         yield found
