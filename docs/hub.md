@@ -1624,6 +1624,8 @@ One turn goes like this:
    come after it.
 3. The model calls tools for at most 8 rounds and 180 seconds. A message that reaches the inbox meanwhile joins
    before the next round.
+   Once `agent_answer` has recorded the outcome, the next request carries no tools, so that round is the final answer
+   and the turn cannot spend its rounds recording the same outcome again. A refused `agent_answer` keeps the tools.
    Each round writes to the run's events what a worker's run writes, of the same kinds (`docs/workers.md`, Event
    kinds), so `GET .../runs/{id}/stream` shows the turn as it goes: the answer's text as `agent_message_chunk` events
    of at most 16 KiB of text each, cut at a paragraph where one is near, a `tool_call` for each call and a

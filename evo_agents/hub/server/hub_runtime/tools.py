@@ -281,6 +281,7 @@ class Turn:
     project: str
     names: tuple[str, ...] = NAMES
     asked: list[int] = field(default_factory=list)
+    answered: bool = False
     state: SimpleNamespace | None = None
     skills: tuple[AllowedSkill, ...] = ()
     bundles: dict[str, Any] = field(default_factory=dict)
@@ -486,6 +487,7 @@ async def agent_answer(turn: Turn, arguments: dict) -> str:
     body = AgentAnswerIn(outcome=arguments.get("outcome"), left=arguments.get("left") or None)
     async with turn.engine.begin() as conn:
         answered = await agent_asks.record_answer(conn, turn.sealer, await _agent_run(conn, turn), body)
+    turn.answered = True
     shown = agent_asks.outcome_line(answered.outcome, answered.left)
     return f"recorded on run #{answered.run_id}: {shown}; now give your final answer"
 

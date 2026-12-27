@@ -423,7 +423,9 @@ async def _rounds(
         messages[:] = sent["messages"]
         fresh = None
         shown = hub_images.with_images(messages, images)
-        body = {"model": held.model, "messages": shown, "tools": hub_tools.offered(turn.names)}
+        body = {"model": held.model, "messages": shown}
+        if not turn.answered:
+            body["tools"] = hub_tools.offered(turn.names)
         data = await _answer(client, key, body, deadline - time.monotonic())
         usage = data.get("usage") or {}
         found.tokens["input"] += int(usage.get("prompt_tokens") or 0)
