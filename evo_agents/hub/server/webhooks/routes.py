@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Request, Response
+from typing import Annotated
+
+from fastapi import APIRouter, Query, Request, Response
 
 from evo_agents.hub.server.autonomy.service import guards as route_autonomy
 from evo_agents.hub.server.base.models import ProjectName
@@ -19,6 +21,8 @@ from evo_agents.hub.server.webhooks.models import (
     WebhookUpdate,
 )
 from evo_agents.hub.server.webhooks.service import hooks
+
+BIGINT_MAX = 2**63 - 1
 
 router = APIRouter(prefix="/v1/projects", tags=["webhooks"], responses={401: {"model": ErrorBody}})
 
@@ -94,13 +98,19 @@ async def delete_webhook(request: Request, project: ProjectName, webhook_id: int
     "/{project}/webhooks/{webhook_id}/deliveries", responses={403: {"model": ErrorBody}, 404: {"model": ErrorBody}}
 )
 async def list_deliveries(
-    request: Request, project: ProjectName, webhook_id: int, user: CurrentUser, state: DeliveryState | None = None
+    request: Request,
+    project: ProjectName,
+    webhook_id: int,
+    user: CurrentUser,
+    state: DeliveryState | None = None,
+    before_id: Annotated[int | None, Query(ge=1, le=BIGINT_MAX)] = None,
 ) -> list[WebhookDelivery]:
     """A webhook's latest deliveries, newest first: their state, tries, last HTTP status and kind of error.
 
-    `state` keeps only the deliveries in that state, e.g. `failed`.
+    `state` keeps only the deliveries in that state, e.g. `failed`. `before_id` keeps only the deliveries with a
+    smaller id: pass the id of the last one of a page to get the next 100.
     """
-    return await hooks.list_deliveries(request.app.state.engine, user, project, webhook_id, state)
+    return await hooks.list_deliveries(request.app.state.engine, user, project, webhook_id, state, before_id)
 
 
 @router.post(

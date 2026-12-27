@@ -346,6 +346,85 @@ def redeliver_path(hook_id: int, delivery_id: int) -> str:
     return f"/v1/projects/{PROJECT}/webhooks/{hook_id}/deliveries/{delivery_id}/redeliver"
 
 
+def deliveries_path(hook_id: int) -> str:
+    return f"/v1/projects/{PROJECT}/webhooks/{hook_id}/deliveries"
+
+
+def seed_deliveries(db, hook_id: int, state: str, count: int, **extra) -> list[int]:
+    d = tables.webhook_deliveries
+    if count == 0:
+        return []
+    rows = [{"webhook_id": hook_id, "event": "run.state", "payload": {"secret": "x"}, "state": state, **extra}] * count
+    return [row[0] for row in sql(db, insert(d).values(rows).returning(d.c.id))]
+
+
+def page_all(client, admin, hook_id: int, **params) -> list[list[dict]]:
+    pages, before = [], None
+    while True:
+        query = {**params, **({"before_id": before} if before else {})}
+        got = client.get(deliveries_path(hook_id), params=query, headers=admin)
+        assert got.status_code == 200, got.text
+        page = got.json()
+        if not page:
+            return pages
+        pages.append(page)
+        before = page[-1]["id"]
+
+
+def test_before_id_pages_through_every_failed_delivery_once(client, hub, admin, hub_db):  # noqa: F811
+    hook = created(client, admin)
+    other = created(client, admin, url=URL + "/other")
+    failed = []
+    for _ in range(3):
+        failed += seed_deliveries(hub_db, hook["id"], "failed", 67, last_status=None, last_error="timed out")
+        seed_deliveries(hub_db, hook["id"], "delivered", 100, delivered_at=func.now())
+        seed_deliveries(hub_db, other["id"], "failed", 5)
+    seed_deliveries(hub_db, hook["id"], "pending", 1)
+    pages = page_all(client, admin, hook["id"], state="failed")
+    ids = [item["id"] for page in pages for item in page]
+    assert [len(page) for page in pages] == [100, 100, 1]
+    assert ids == sorted(failed, reverse=True)
+    assert len(set(ids)) == 201
+    assert all(item["state"] == "failed" and item["last_status"] is None for page in pages for item in page)
+    assert all("payload" not in item for page in pages for item in page)
+    assert page_all(client, admin, other["id"], state="failed") == [
+        [item for item in pages_ if True] for pages_ in page_all(client, admin, other["id"], state="failed")
+    ]
+    assert sum(len(page) for page in page_all(client, admin, other["id"], state="failed")) == 15
+
+
+@pytest.mark.parametrize("size", [0, 1, 99, 100, 101, 200])
+def test_before_id_page_sizes(client, hub, admin, hub_db, size):  # noqa: F811
+    hook = created(client, admin)
+    ids = seed_deliveries(hub_db, hook["id"], "failed", size)
+    pages = page_all(client, admin, hook["id"], state="failed")
+    assert [item["id"] for page in pages for item in page] == sorted(ids, reverse=True)
+    expected = [100] * (size // 100) + ([size % 100] if size % 100 else [])
+    assert [len(page) for page in pages] == expected
+
+
+def test_a_delivery_added_between_two_pages_moves_nothing(client, hub, admin, hub_db):  # noqa: F811
+    hook = created(client, admin)
+    ids = seed_deliveries(hub_db, hook["id"], "failed", 150)
+    path = deliveries_path(hook["id"])
+    first = client.get(path, params={"state": "failed"}, headers=admin).json()
+    seed_deliveries(hub_db, hook["id"], "failed", 3)
+    second = client.get(path, params={"state": "failed", "before_id": first[-1]["id"]}, headers=admin).json()
+    assert [item["id"] for item in first + second] == sorted(ids, reverse=True)
+
+
+def test_before_id_is_exclusive_and_validated(client, hub, admin, hub_db):  # noqa: F811
+    hook = created(client, admin)
+    first, second = seed_deliveries(hub_db, hook["id"], "failed", 2)
+    path = deliveries_path(hook["id"])
+    assert [i["id"] for i in client.get(path, params={"before_id": second}, headers=admin).json()] == [first]
+    assert client.get(path, params={"before_id": first}, headers=admin).json() == []
+    assert client.get(path, params={"before_id": 2**63 - 1}, headers=admin).status_code == 200
+    for bad in ("-1", "0", str(2**63), str(2**70), "abc"):
+        assert client.get(path, params={"before_id": bad}, headers=admin).status_code == 422, bad
+    assert client.get(path, params={"before_id": second}).status_code == 401
+
+
 def test_an_admin_lists_only_the_deliveries_in_one_state(client, hub, admin, hub_db):  # noqa: F811
     hook, failed_id = failed_delivery(client, hub, admin, hub_db)
     d = tables.webhook_deliveries
