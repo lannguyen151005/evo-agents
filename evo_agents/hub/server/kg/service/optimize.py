@@ -50,12 +50,15 @@ from evo_agents.hub.server.kg.service.health import measure_review, owner_reads,
 from evo_agents.hub.server.project_registry.service.access import project_access
 from evo_agents.hub.server.security import Principal, holds
 from evo_agents.hub.tables.areas.kg import OPTIMIZE_ACTIVE
+from evo_agents.kg import call_timing
 from evo_agents.kg import search as text_search
 from evo_agents.kg.eval.core import TUNE
 from evo_agents.kg.rank import core as rank
 from evo_agents.kg.rank import semantic
 
 log = logging.getLogger(__name__)
+
+SPANS = ("embed", "vectors")
 
 
 def _measure_graph(
@@ -86,10 +89,16 @@ def _measure_graph(
         def asked(questions, *, meaning: bool, at: float, kept: dict | None = None):
             store.asked_weight = at
             session.semantic = meaning
-            found = kg_health_eval.score(questions, [], 0, session, plan_steps=0, sink=sink, series=kept is not None)
+            with call_timing.timing(samples=meaning) as timed:
+                found = kg_health_eval.score(
+                    questions, [], 0, session, plan_steps=0, sink=sink, series=kept is not None
+                )
             if kept is not None:
                 kept[f"{at:g}"] = (found.get("series") or {}).get("kg_search")
-            return model.figures((found.get("methods") or {}).get("kg_search"))
+            figures = model.figures((found.get("methods") or {}).get("kg_search"))
+            if meaning and figures:
+                figures["spans"] = {"questions": len(questions), **timed.spans(*SPANS)}
+            return figures
 
         held: dict = {}
         words = asked(holdout, meaning=False, at=weight, kept=held if tune else None)
