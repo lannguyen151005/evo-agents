@@ -3,6 +3,7 @@ and recorded on the finding, so what earlier nights found shows it fixed with it
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from collections.abc import Iterable
@@ -36,6 +37,7 @@ REVERT = re.compile(r"\s*revert\b", re.IGNORECASE)
 READ_OVERLAP = timedelta(minutes=10)
 MAX_NAMED = 50
 READ_PAGES = 50
+READ_CONCURRENCY = 8
 
 
 @dataclass(frozen=True)
@@ -172,6 +174,39 @@ def _outcomes(items: int, recorded: int, **counts: int) -> dict:
     return {"repos": items, "recorded": recorded, **counts}
 
 
+async def _read_repo(
+    engine: AsyncEngine,
+    app: GitHubApp,
+    item: Watched,
+    since: datetime | None,
+    slots: asyncio.Semaphore,
+    writing: asyncio.Lock,
+) -> tuple[str, int, str | None]:
+    async with slots:
+        started = datetime.now(UTC)
+        if since is None:
+            async with writing, engine.begin() as conn:
+                await _read_until(conn, item, started)
+            return "cursor_initialised", 0, None
+        try:
+            read = partial(_read, app, item, since - READ_OVERLAP)
+            found = await pulls.with_token(app, item.owner, item.name, "merged", read)
+        except (GitHubUnavailable, GitHubRefused) as exc:
+            log.warning("pull requests naming findings not read", extra={"repo": item.repo, "why": str(exc)})
+            if isinstance(exc, Truncated):
+                return "page_cap_hit", 0, None
+            return "api_error", 0, type(exc).__name__
+    recorded = 0
+    async with writing, engine.begin() as conn:
+        for pull, messages in found:
+            fixed = await record(conn, item.project_id, item.repo, pull, messages)
+            if fixed:
+                log.info("findings a merged pull request fixes recorded", extra={"repo": item.repo, "ids": fixed})
+            recorded += len(fixed)
+        await _read_until(conn, item, started)
+    return "read_in_full", recorded, None
+
+
 async def read_fixes(engine: AsyncEngine, app: GitHubApp | None) -> dict:
     if app is None:
         return _outcomes(0, 0, read_in_full=0, cursor_initialised=0, page_cap_hit=0, api_error=0)
@@ -179,41 +214,20 @@ async def read_fixes(engine: AsyncEngine, app: GitHubApp | None) -> dict:
     async with engine.connect() as conn:
         items = await watched(conn)
         cursors = {(row.project_id, row.repo): row.read_until for row in await conn.execute(select(c))}
-    recorded = read_in_full = cursor_initialised = page_cap_hit = api_error = 0
-    error_kinds: dict[str, int] = {}
-    for item in items:
-        started = datetime.now(UTC)
-        since = cursors.get((item.project_id, item.repo))
-        if since is None:
-            async with engine.begin() as conn:
-                await _read_until(conn, item, started)
-            cursor_initialised += 1
-            continue
-        try:
-            read = partial(_read, app, item, since - READ_OVERLAP)
-            found = await pulls.with_token(app, item.owner, item.name, "merged", read)
-        except (GitHubUnavailable, GitHubRefused) as exc:
-            log.warning("pull requests naming findings not read", extra={"repo": item.repo, "why": str(exc)})
-            if isinstance(exc, Truncated):
-                page_cap_hit += 1
-            else:
-                api_error += 1
-                error_kinds[type(exc).__name__] = error_kinds.get(type(exc).__name__, 0) + 1
-            continue
-        async with engine.begin() as conn:
-            for pull, messages in found:
-                fixed = await record(conn, item.project_id, item.repo, pull, messages)
-                if fixed:
-                    log.info("findings a merged pull request fixes recorded", extra={"repo": item.repo, "ids": fixed})
-                recorded += len(fixed)
-            await _read_until(conn, item, started)
-        read_in_full += 1
-    counts = {
-        "read_in_full": read_in_full,
-        "cursor_initialised": cursor_initialised,
-        "page_cap_hit": page_cap_hit,
-        "api_error": api_error,
-    }
+    slots, writing = asyncio.Semaphore(READ_CONCURRENCY), asyncio.Lock()
+    async with asyncio.TaskGroup() as group:
+        tasks = [
+            group.create_task(_read_repo(engine, app, item, cursors.get((item.project_id, item.repo)), slots, writing))
+            for item in items
+        ]
+    counts = dict.fromkeys(("read_in_full", "cursor_initialised", "page_cap_hit", "api_error"), 0)
+    recorded, error_kinds = 0, {}
+    for task in tasks:
+        kind, fixed, error = task.result()
+        counts[kind] += 1
+        recorded += fixed
+        if error is not None:
+            error_kinds[error] = error_kinds.get(error, 0) + 1
     log.info(
         "finding fixes read", extra={"repos": len(items), "recorded": recorded, **counts, "error_kinds": error_kinds}
     )
